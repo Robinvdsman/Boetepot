@@ -104,6 +104,12 @@ nav{z-index:10}
 
   <!-- Instellingen -->
   <section id="v-instellingen" class="hide">
+    <h2>Startbedrag pot</h2>
+    <div class="card"><div class="form">
+      <input id="startsaldo" placeholder="Bedrag dat al in de pot zit, bijv. 120,00" inputmode="decimal">
+      <small style="color:var(--muted)">Voor de overstap van de oude opzet. Wordt bij "In de pot" opgeteld.</small>
+    </div></div>
+
     <h2>Betaallink</h2>
     <div class="card"><div class="form">
       <input id="link" placeholder="Je Tikkie- of betaallink">
@@ -182,8 +188,9 @@ function toeslag(l){
 }
 function betaaldVan(id){ return d.log.filter(l=>l.speler===id && l.betaald).reduce((t,l)=>t+huidig(l),0); }
 function betaaldRijen(){ return d.spelers.map(s=>({s,betaald:betaaldVan(s.id)})).filter(r=>r.betaald>0).sort((a,b)=>b.betaald-a.betaald || a.s.naam.localeCompare(b.s.naam,"nl")); }
+function startsaldo(){ return typeof d.startsaldo === "number" && d.startsaldo > 0 ? d.startsaldo : 0; }
 function potStand(){
-  const inPot = d.log.filter(l=>l.betaald).reduce((t,l)=>t+huidig(l),0);
+  const inPot = startsaldo() + d.log.filter(l=>l.betaald).reduce((t,l)=>t+huidig(l),0);
   const open = d.log.filter(l=>!l.betaald).reduce((t,l)=>t+huidig(l),0);
   return {inPot, open, totaal: inPot+open};
 }
@@ -206,7 +213,7 @@ function renderOverzicht(){
     `<div class="row"><div class="grow">${esc(r.s.naam)}</div><span class="amt">${eur(r.betaald)}</span></div>`).join("")
     : `<div class="empty">Nog niemand heeft betaald.</div>`;
   const p = potStand();
-  $("pot").innerHTML = `<div class="row"><div class="grow">In de pot (betaald)</div><span class="amt">${eur(p.inPot)}</span></div>
+  $("pot").innerHTML = `<div class="row"><div class="grow">In de pot (betaald)${startsaldo() ? `<small>waarvan startbedrag ${eur(startsaldo())}</small>` : ""}</div><span class="amt">${eur(p.inPot)}</span></div>
     <div class="row"><div class="grow">Nog open</div><span class="amt">${eur(p.open)}</span></div>
     <div class="row"><div class="grow"><b>Totaal als alles betaald is</b></div><span class="amt">${eur(p.totaal)}</span></div>`;
   const rijen = d.spelers.map(s=>({s,open:openVan(s.id)})).filter(r=>r.open>0).sort((a,b)=>b.open-a.open);
@@ -223,6 +230,7 @@ function renderOverzicht(){
 
 function renderInstellingen(){
   $("link").value = d.link;
+  $("startsaldo").value = startsaldo() ? String(startsaldo()).replace(".", ",") : "";
   $("spelerLijst").innerHTML = d.spelers.length ? gesorteerd().map(s =>
     `<div class="row"><div class="grow">${esc(s.naam)}</div><button class="ghost" data-delS="${s.id}">Verwijder</button></div>`).join("")
     : `<div class="empty">Nog geen spelers.</div>`;
@@ -322,6 +330,11 @@ function naarGroep(msg){
 }
 
 $("link").onchange = e => { d.link = e.target.value.trim(); save(); toast("Opgeslagen"); };
+$("startsaldo").onchange = e => {
+  const n = parseFloat(e.target.value.replace(",", "."));
+  d.startsaldo = isNaN(n) || n < 0 ? 0 : Math.round(n*100)/100;
+  save(); render(); toast("Opgeslagen");
+};
 $("sAdd").onclick = () => {
   const naam=$("sNaam").value.trim(); if(!naam) return;
   d.spelers.push({id:Date.now(), naam});
@@ -366,7 +379,7 @@ $("herstelBestand").onchange = e => {
     try {
       const x = JSON.parse(r.result);
       if (!geldig(x)) throw new Error();
-      d = {link: typeof x.link==="string" ? x.link : "", spelers:x.spelers, boetes:x.boetes, log:x.log};
+      d = {link: typeof x.link==="string" ? x.link : "", startsaldo: typeof x.startsaldo==="number" ? x.startsaldo : 0, spelers:x.spelers, boetes:x.boetes, log:x.log};
       save(); render(); toast("Back-up teruggezet");
     } catch(err){ toast("Dit is geen geldige back-up"); }
     e.target.value = "";
