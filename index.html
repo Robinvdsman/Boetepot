@@ -204,6 +204,15 @@ function topBoetes(){
   d.log.filter(l=>!l.vrij).forEach(l=>{ tel[l.naam] = (tel[l.naam]||0) + 1; });
   return Object.entries(tel).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0],"nl")).slice(0,5);
 }
+function groepeer(lijst){
+  const m = new Map();
+  lijst.forEach(l=>{
+    const k = [l.speler,l.naam,l.bedrag,!!l.betaald,!!l.vast,toeslag(l)].join("|");
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(l);
+  });
+  return [...m.values()];
+}
 function renderOverzicht(){
   const top = topBoetes();
   $("topBoetes").innerHTML = top.length ? top.map(([naam,n],i) =>
@@ -221,11 +230,13 @@ function renderOverzicht(){
   $("totalen").innerHTML = rijen.length ? rijen.map(r =>
     `<div class="row"><div class="grow">${esc(r.s.naam)}</div><span class="amt">${eur(r.open)}</span><button class="ghost" data-herin="${r.s.id}">Herinner</button></div>`).join("")
     : `<div class="empty">Iedereen is bij. Voor nu.</div>`;
-  const log = [...d.log].reverse();
-  $("historie").innerHTML = log.length ? log.map(l => {
+  const log = groepeer([...d.log].reverse());
+  $("historie").innerHTML = log.length ? log.map(g => {
+    const l = g[0], n = g.length;
     const s = d.spelers.find(x=>x.id===l.speler);
-    return `<div class="row"><div class="grow">${esc(s?s.naam:"(verwijderd)")} · ${esc(l.naam)}<small>${new Date(l.t).toLocaleDateString("nl-NL",{day:"numeric",month:"short"})} · ${eur(huidig(l))}${toeslag(l) ? ` <span style="color:var(--accent);font-weight:600">(+${toeslag(l)*100}% te laat, was ${eur(l.bedrag)})</span>` : ""}</small></div>
-      <button class="ghost ${l.betaald?"paid":""}" data-paid="${l.t}">${l.betaald?"Betaald":"Open"}</button><button class="ghost" data-dellog="${l.t}" aria-label="Verwijder boete">×</button></div>`;
+    const totaal = g.reduce((t,x)=>t+huidig(x),0);
+    return `<div class="row"><div class="grow">${esc(s?s.naam:"(verwijderd)")} · ${esc(l.naam)}${n>1 ? ` (${n}×)` : ""}<small>${new Date(l.t).toLocaleDateString("nl-NL",{day:"numeric",month:"short"})} · ${eur(totaal)}${toeslag(l) ? ` <span style="color:var(--accent);font-weight:600">(+${toeslag(l)*100}% te laat, was ${eur(l.bedrag*n)})</span>` : ""}</small></div>
+      <button class="ghost ${l.betaald?"paid":""}" data-paid="${g.map(x=>x.t).join(",")}">${l.betaald?"Betaald":"Open"}</button><button class="ghost" data-dellog="${l.t}" aria-label="Verwijder boete">×</button></div>`;
   }).join("") : `<div class="empty">Nog geen boetes uitgedeeld.</div>`;
 }
 
@@ -252,8 +263,10 @@ document.addEventListener("click", e => {
     render();
   }
   else if (t.dataset.herin){ stuurHerinnering(+t.dataset.herin); }
-  else if (t.dataset.paid){ const l=d.log.find(x=>x.t==t.dataset.paid);
-    if (!l.betaald){ l.betaaldBedrag = huidig(l); l.betaald = true; } else { l.betaald = false; delete l.betaaldBedrag; }
+  else if (t.dataset.paid){ const ts = t.dataset.paid.split(",");
+    d.log.filter(x=>ts.includes(String(x.t))).forEach(l=>{
+      if (!l.betaald){ l.betaaldBedrag = huidig(l); l.betaald = true; } else { l.betaald = false; delete l.betaaldBedrag; }
+    });
     save(); render(); }
   else if (t.dataset.dels || t.dataset.delb || t.dataset.dellog){
     if (t.dataset.zeker !== "1"){ t.dataset.zeker = "1"; t.dataset.oud = t.textContent; t.textContent = "Zeker?"; t.style.background = "var(--accent)"; t.style.color = "#fff";
@@ -291,9 +304,10 @@ $("verstuur").onclick = () => {
 function stuurHerinnering(id){
   const s = d.spelers.find(x=>x.id===id);
   const open = d.log.filter(l=>l.speler===id && !l.betaald);
-  const regels = open.map(l => {
-    const extra = toeslag(l) ? ` (was ${eur(l.bedrag)}, +${toeslag(l)*100}%)` : "";
-    return `- ${l.naam}: ${eur(huidig(l))}${extra}`;
+  const regels = groepeer(open).map(g => {
+    const l = g[0], n = g.length;
+    const extra = toeslag(l) ? ` (was ${eur(l.bedrag*n)}, +${toeslag(l)*100}%)` : "";
+    return `- ${n>1 ? n+"× " : ""}${l.naam}: ${eur(g.reduce((t,x)=>t+huidig(x),0))}${extra}`;
   }).join("\n");
   let msg = `⏰ Herinnering voor ${s.naam}, nog openstaand:\n${regels}\nTotaal: ${eur(openVan(id))}\n\nLet op: elke week dat een boete openstaat komt er 50% bij.`;
   if (d.link) msg += `\n\nBetalen kan hier: ${d.link}`;
@@ -319,8 +333,8 @@ function stuurOverzicht(){
     d.log.filter(l=>!l.betaald).forEach(l=>{ (groepen[l.speler] = groepen[l.speler] || []).push(l); });
     const lijst = Object.values(groepen).map(g=>g.sort((a,b)=>a.t-b.t))
       .sort((a,b)=>a[0].t-b[0].t || naamVan(a[0].speler).localeCompare(naamVan(b[0].speler),"nl"));
-    const regels = lijst.map(g => `*${naamVan(g[0].speler)}*\n` + g.map(l =>
-      `- ${l.naam} ${eur(huidig(l))} (${datum(l.t)}${toeslag(l) ? `, +${toeslag(l)*100}%` : ""})`).join("\n"));
+    const regels = lijst.map(g => `*${naamVan(g[0].speler)}*\n` + groepeer(g).map(h => { const l = h[0], n = h.length;
+      return `- ${n>1 ? n+"× " : ""}${l.naam} ${eur(h.reduce((t,x)=>t+huidig(x),0))} (${datum(l.t)}${toeslag(l) ? `, +${toeslag(l)*100}%` : ""})`; }).join("\n"));
     msg += `\n\n📋 Openstaande boetes\n\n` + regels.join("\n\n") +
       `\n\nElke week dat een boete openstaat komt er 50% bij.`;
     if (d.link) msg += `\n\nBetalen kan hier: ${d.link}`;
